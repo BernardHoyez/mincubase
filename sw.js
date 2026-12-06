@@ -1,6 +1,7 @@
-const CACHE_NAME = 'mincubase-cache-v2';
-const SOUND_CACHE = 'mincubase-sons'; // banque de sons : volumineuse, indépendante de la version de l'app
-const PRECACHE_ASSETS = ['./', './index.html', './manifest.json', './icon.svg', './vendor/WebAudioFontPlayer.js'];
+const CACHE_NAME = 'mincubase-cache-v3';
+const SOUND_CACHE = 'mincubase-sons'; // banque .sf2 (32 Mo) : indépendante de la version de l'app, jamais purgée
+const PRECACHE_ASSETS = ['./', './index.html', './manifest.json', './icon.svg',
+  './vendor/spessasynth.js', './vendor/spessasynth_processor.min.js'];
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -19,10 +20,10 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
-  const cross = url.origin !== location.origin;
-  const isApp = !cross && (request.mode === 'navigate' ||
-    PRECACHE_ASSETS.some((a) => a !== './' && url.pathname.endsWith(a.replace('./', '/'))));
-  if (isApp) { // network-first
+  if (url.origin !== location.origin) return;
+  const isApp = request.mode === 'navigate' ||
+    PRECACHE_ASSETS.some((a) => a !== './' && url.pathname.endsWith(a.replace('./', '/')));
+  if (isApp) { // network-first : jamais de page obsolète quand il y a du réseau
     event.respondWith(fetch(request).then((r) => {
       const clone = r.clone();
       caches.open(CACHE_NAME).then((c) => c.put(request, clone));
@@ -30,10 +31,9 @@ self.addEventListener('fetch', (event) => {
     }).catch(() => caches.match(request).then((m) => m || caches.match('./index.html'))));
     return;
   }
-  // cache-first (sons FluidR3 chargés une fois, puis disponibles hors-ligne)
-  event.respondWith(caches.match(request).then((hit) => hit ||
-    fetch(cross ? new Request(request.url, { mode: 'cors' }) : request).then((r) => {
-      if (r.ok) { const clone = r.clone(); caches.open(SOUND_CACHE).then((c) => c.put(request, clone)); }
-      return r;
-    })));
+  // cache-first : banque de sons et autres gros fichiers
+  event.respondWith(caches.match(request).then((hit) => hit || fetch(request).then((r) => {
+    if (r.ok && r.status === 200) { const clone = r.clone(); caches.open(SOUND_CACHE).then((c) => c.put(request, clone)); }
+    return r;
+  })));
 });
