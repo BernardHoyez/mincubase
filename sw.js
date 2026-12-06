@@ -1,5 +1,6 @@
-const CACHE_NAME = 'mincubase-cache-v1';
-const PRECACHE_ASSETS = ['./', './index.html', './manifest.json', './icon.svg'];
+const CACHE_NAME = 'mincubase-cache-v2';
+const SOUND_CACHE = 'mincubase-sons'; // banque de sons : volumineuse, indépendante de la version de l'app
+const PRECACHE_ASSETS = ['./', './index.html', './manifest.json', './icon.svg', './vendor/WebAudioFontPlayer.js'];
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -10,16 +11,18 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(Promise.all([
     clients.claim(),
     caches.keys().then((keys) => Promise.all(
-      keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      keys.filter((k) => k !== CACHE_NAME && k !== SOUND_CACHE).map((k) => caches.delete(k))))
   ]));
 });
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
-  const path = new URL(request.url).pathname;
-  const isApp = request.mode === 'navigate' || PRECACHE_ASSETS.some((a) => path.endsWith(a.replace('./', '/')) && a !== './');
-  if (isApp) {
+  const url = new URL(request.url);
+  const cross = url.origin !== location.origin;
+  const isApp = !cross && (request.mode === 'navigate' ||
+    PRECACHE_ASSETS.some((a) => a !== './' && url.pathname.endsWith(a.replace('./', '/'))));
+  if (isApp) { // network-first
     event.respondWith(fetch(request).then((r) => {
       const clone = r.clone();
       caches.open(CACHE_NAME).then((c) => c.put(request, clone));
@@ -27,5 +30,10 @@ self.addEventListener('fetch', (event) => {
     }).catch(() => caches.match(request).then((m) => m || caches.match('./index.html'))));
     return;
   }
-  event.respondWith(caches.match(request).then((c) => c || fetch(request)));
+  // cache-first (sons FluidR3 chargés une fois, puis disponibles hors-ligne)
+  event.respondWith(caches.match(request).then((hit) => hit ||
+    fetch(cross ? new Request(request.url, { mode: 'cors' }) : request).then((r) => {
+      if (r.ok) { const clone = r.clone(); caches.open(SOUND_CACHE).then((c) => c.put(request, clone)); }
+      return r;
+    })));
 });
