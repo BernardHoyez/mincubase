@@ -160,9 +160,12 @@ function audio(){if(!ac){ac=new(window.AudioContext||window.webkitAudioContext)(
 async function getBuf(url,cb){const r=await fetch(url);if(!r.ok)throw'HTTP '+r.status;const L=+r.headers.get('content-length')||0,rd=r.body.getReader(),ch=[];let g=0;
  for(;;){const{done,value}=await rd.read();if(done)break;ch.push(value);g+=value.length;if(L&&cb)cb(g/L)}
  const out=new Uint8Array(g);let o=0;for(const c of ch){out.set(c,o);o+=c.length}return out.buffer}
+const SF_PARTS=4; // sf/GeneralUser-GS.sf2.part1 … part4 (8 Mo max chacune, pour la limite d'envoi GitHub)
+async function getSF(cb){const bs=[];for(let i=1;i<=SF_PARTS;i++)bs.push(new Uint8Array(await getBuf('sf/GeneralUser-GS.sf2.part'+i,p=>cb((i-1+p)/SF_PARTS))));
+ const out=new Uint8Array(bs.reduce((a,b)=>a+b.length,0));let o=0;for(const b of bs){out.set(b,o);o+=b.length}return out.buffer}
 const sons=()=>self.caches?caches.open('mincubase-sons'):null;
 async function loadBank(){const cs=await sons(),u=cs?await cs.match('user.sf2'):null;setSnd('Banque de sons : chargement…');
- const buf=u?await u.arrayBuffer():await getBuf('sf/GeneralUser-GS.sf2',p=>setSnd('Banque de sons : '+Math.min(99,Math.round(p*100))+' %'));
+ const buf=u?await u.arrayBuffer():await getSF(p=>setSnd('Banque de sons : '+Math.min(99,Math.round(p*100))+' %'));
  await synth.soundBankManager.addSoundBank(buf,u?'user':'main');sfOK=true;resetCh();
  setSnd(u?'Banque personnelle prête':'GeneralUser GS prête (utilisable hors-ligne)')}
 async function boot(){try{audio();const{WorkletSynthesizer}=await import('./vendor/spessasynth.js');

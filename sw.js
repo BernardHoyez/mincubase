@@ -1,5 +1,5 @@
-const CACHE_NAME = 'mincubase-cache-v3';
-const SOUND_CACHE = 'mincubase-sons'; // banque .sf2 (32 Mo) : indépendante de la version de l'app, jamais purgée
+const CACHE_NAME = 'mincubase-cache-v4';
+const SOUND_CACHE = 'mincubase-sons'; // banque .sf2 (4 morceaux, 32 Mo) : indépendante de la version de l'app, jamais purgée
 const PRECACHE_ASSETS = ['./', './index.html', './manifest.json', './icon.svg',
   './vendor/spessasynth.js', './vendor/spessasynth_processor.min.js'];
 
