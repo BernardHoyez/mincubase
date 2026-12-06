@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#1b1f2a">
+<link rel="manifest" href="manifest.json"><link rel="icon" href="icon.svg">
+<title>mincubase</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:15px system-ui,sans-serif;background:#12151d;color:#e6e9f0}
+header{display:flex;gap:8px;align-items:center;padding:10px 12px;background:#1b1f2a;flex-wrap:wrap}
+h1{font-size:18px;margin:0 auto 0 0}
+button,label.b{background:#3a6df0;color:#fff;border:0;border-radius:6px;padding:8px 12px;font:inherit;cursor:pointer}
+button:disabled{opacity:.4}button.g{background:#343a4d}
+#info{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px;padding:10px 12px}
+#info div{background:#1b1f2a;border-radius:6px;padding:6px 10px}
+#info small{display:block;color:#8b93a7;font-size:11px}#info b{font-size:15px;word-break:break-all}
+#bar{padding:0 12px 8px;display:flex;gap:8px;align-items:center}
+#bar input{flex:1}
+#wrap{margin:0 12px;overflow:auto;background:#0b0d12;border-radius:6px;height:46vh}
+canvas{display:block;cursor:pointer}
+#tr{padding:8px 12px;display:flex;gap:6px;flex-wrap:wrap}
+#tr span{padding:3px 8px;border-radius:12px;font-size:12px;color:#000}
+</style></head><body>
+<header><h1>🎹 mincubase</h1>
+<label class="b">Importer MIDI<input id="f" type="file" accept=".mid,.midi,audio/midi" hidden></label>
+<button id="ex" class="g" disabled>Exporter MIDI</button></header>
+<div id="info">
+<div><small>Fichier MIDI</small><b id="i0">—</b></div>
+<div><small>Nombre de pistes</small><b id="i1">—</b></div>
+<div><small>PPQ (résolution MIDI)</small><b id="i2">—</b></div>
+<div><small>Tempo affiché</small><b id="i3">—</b></div>
+<div><small>Signature rythmique</small><b id="i4">—</b></div>
+<div><small>Mesure affichée</small><b id="i5">—</b></div>
+<div><small>Temps</small><b id="i6">—</b></div>
+<div><small>Durée totale</small><b id="i7">—</b></div>
+<div><small>Position de lecture</small><b id="i8">—</b></div>
+</div>
+<div id="bar"><button id="pl" disabled>▶ Lecture</button><button id="st" class="g" disabled>■ Stop</button>
+<input id="sk" type="range" min="0" max="1000" value="0" disabled></div>
+<div id="wrap"><canvas id="c"></canvas></div><div id="tr"></div>
+<script>
+const $=id=>document.getElementById(id);
+const COL=['#ff6b6b','#ffa94d','#ffe066','#69db7c','#38d9a9','#4dabf7','#9775fa','#f783ac'];
+let M=null,pos=0,playing=false,ac=null,t0=0,p0=0,nidx=0,raf=0,tm=null,PX=0.12; // PX: px par tick *(ppq/480)
+// ---------- lecture SMF ----------
+function parse(buf,name){
+ const d=new DataView(buf),u=new Uint8Array(buf);let p=0;
+ const s4=()=>{const r=String.fromCharCode(...u.slice(p,p+4));p+=4;return r};
+ const u32=()=>{const v=d.getUint32(p);p+=4;return v},u16=()=>{const v=d.getUint16(p);p+=2;return v};
+ if(s4()!=='MThd')throw'Pas un fichier MIDI';u32();const fmt=u16(),nt=u16(),ppq=u16();
+ const m={name,fmt,ppq,tempos:[],sigs:[],tracks:[]};
+ for(let k=0;k<nt&&p<u.length;k++){
+  if(s4()!=='MTrk'){break}const len=u32(),end=p+len;let t=0,rs=0;
+  const tr={name:'Piste '+(k+1),notes:[],prog:{},ch:0},on={};
+  const vl=()=>{let v=0,b;do{b=u[p++];v=(v<<7)|(b&127)}while(b&128);return v};
+  while(p<end){t+=vl();let st=u[p];if(st<128)st=rs;else p++;
+   if(st===255){const ty=u[p++],l=vl(),dt=u.slice(p,p+l);p+=l;
+    if(ty===3)tr.name=new TextDecoder().decode(dt)||tr.name;
+    else if(ty===81)m.tempos.push({t,us:(dt[0]<<16)|(dt[1]<<8)|dt[2]});
+    else if(ty===88)m.sigs.push({t,n:dt[0],d:1<<dt[1]});
+   }else if(st===240||st===247){p+=vl()}
+   else{rs=st;const c=st&15,h=st>>4,a=u[p++],b=(h===12||h===13)?0:u[p++];
+    if(h===9&&b>0){on[c+'_'+a]={t,v:b}}
+    else if(h===8||(h===9&&b===0)){const o=on[c+'_'+a];if(o){tr.notes.push({t:o.t,d:Math.max(1,t-o.t),n:a,v:o.v,c});delete on[c+'_'+a]}}
+    else if(h===12)tr.prog[c]=a;if(tr.notes.length===0||true)tr.ch=c;}
+  }p=end;m.tracks.push(tr)}
+ m.tracks=m.tracks.filter(x=>x.notes.length||m.tracks.length===1);
+ m.tempos.sort((a,b)=>a.t-b.t);m.sigs.sort((a,b)=>a.t-b.t);
+ if(!m.tempos.length||m.tempos[0].t>0)m.tempos.unshift({t:0,us:500000});
+ if(!m.sigs.length||m.sigs[0].t>0)m.sigs.unshift({t:0,n:4,d:4});
+ m.end=Math.max(1,...m.tracks.flatMap(x=>x.notes.map(n=>n.t+n.d)));
+ m.all=m.tracks.flatMap((x,i)=>x.notes.map(n=>({...n,i}))).sort((a,b)=>a.t-b.t);
+ return m}
+// ---------- écriture SMF ----------
+function write(m){
+ const o=[],w32=v=>o.push(v>>>24,(v>>16)&255,(v>>8)&255,v&255),w16=v=>o.push(v>>8,v&255);
+ const str=s=>[...s].forEach(c=>o.push(c.charCodeAt(0)));
+ const vlq=v=>{const b=[v&127];while(v>>=7)b.unshift((v&127)|128);return b};
+ str('MThd');w32(6);w16(1);w16(m.tracks.length);w16(m.ppq);
+ m.tracks.forEach((tr,i)=>{
+  const ev=[];const nb=new TextEncoder().encode(tr.name);
+  ev.push({t:0,o:0,b:[255,3,...vlq(nb.length),...nb]});
+  if(i===0){m.tempos.forEach(x=>ev.push({t:x.t,o:0,b:[255,81,3,x.us>>16,(x.us>>8)&255,x.us&255]}));
+   m.sigs.forEach(x=>ev.push({t:x.t,o:0,b:[255,88,4,x.n,Math.log2(x.d),24,8]}))}
+  const c0=tr.notes[0]?.c??0;if(tr.prog[c0]!=null)ev.push({t:0,o:0,b:[0xC0|c0,tr.prog[c0]]});
+  tr.notes.forEach(n=>{ev.push({t:n.t,o:2,b:[0x90|n.c,n.n,n.v]});ev.push({t:n.t+n.d,o:1,b:[0x80|n.c,n.n,0]})});
+  ev.sort((a,b)=>a.t-b.t||a.o-b.o);
+  const body=[];let l=0;ev.forEach(e=>{body.push(...vlq(e.t-l),...e.b);l=e.t});
+  body.push(0,255,47,0);str('MTrk');w32(body.length);body.forEach(x=>o.push(x))});
+ return new Uint8Array(o)}
+// ---------- temps ----------
+function tick2sec(t){let s=0,T=M.tempos,i=0;
+ for(;i<T.length;i++){const nx=T[i+1]?T[i+1].t:Infinity;if(t<=nx){s+=(t-T[i].t)*T[i].us/1e6/M.ppq;break}s+=(nx-T[i].t)*T[i].us/1e6/M.ppq}return s}
+function sec2tick(s){let T=M.tempos,acc=0;
+ for(let i=0;i<T.length;i++){const nx=T[i+1]?T[i+1].t:Infinity,sp=T[i].us/1e6/M.ppq,seg=(nx-T[i].t)*sp;
+  if(s<=acc+seg||nx===Infinity)return T[i].t+(s-acc)/sp;acc+=seg}}
+function at(arr,t){let r=arr[0];for(const x of arr)if(x.t<=t)r=x;return r}
+function mes(t){let S=M.sigs,m=1,tick=t,i;
+ for(i=0;i<S.length;i++){const nx=S[i+1]?S[i+1].t:Infinity,bar=M.ppq*4*S[i].n/S[i].d;
+  if(t<nx){const r=(t-S[i].t)/bar;return{m:m+Math.floor(r),b:Math.floor((r%1)*S[i].n)+1,s:S[i]}}
+  m+=Math.round((nx-S[i].t)/bar)}}
+const fmt=s=>Math.floor(s/60)+':'+(s%60).toFixed(2).padStart(5,'0');
+// ---------- affichage ----------
+function info(){if(!M)return;const t=Math.min(pos,M.end),s=at(M.tempos,t),g=mes(t);
+ $('i3').textContent=(6e7/s.us).toFixed(1)+' BPM';$('i4').textContent=g.s.n+'/'+g.s.d;
+ $('i5').textContent=g.m;$('i6').textContent=g.b;$('i8').textContent=fmt(tick2sec(t));
+ $('sk').value=Math.round(t/M.end*1000)}
+function draw(){
+ const cv=$('c'),W=Math.max($('wrap').clientWidth,Math.ceil(M.end*PX*M.ppq/480)+40),H=128*5;
+ cv.width=W;cv.height=H;const x=cv.getContext('2d');x.fillStyle='#0b0d12';x.fillRect(0,0,W,H);
+ const k=PX*M.ppq/480;
+ for(let n=0;n<128;n++){if([1,3,6,8,10].includes(n%12)){x.fillStyle='#12151d';x.fillRect(0,(127-n)*5,W,5)}}
+ let t=0,i=0;const bs=[];for(;t<=M.end;){const s=at(M.sigs,t),bar=M.ppq*4*s.n/s.d;
+  x.fillStyle='#2a2f40';x.fillRect(t*k,0,1,H);t+=bar}
+ M.all.forEach(n=>{x.fillStyle=COL[n.i%8];x.globalAlpha=.4+n.v/212;x.fillRect(n.t*k,(127-n.n)*5,Math.max(2,n.d*k),4)});
+ x.globalAlpha=1;cv._k=k;
+ const lo=Math.min(...M.all.map(n=>n.n)),hi=Math.max(...M.all.map(n=>n.n));
+ $('wrap').scrollTop=Math.max(0,(127-hi-4)*5);cv.style.height=H+'px';cursor()}
+let cur;function cursor(){const cv=$('c');if(!cur){cur=document.createElement('div');cur.style.cssText='position:absolute;top:0;width:2px;height:640px;background:#fff;pointer-events:none';$('wrap').style.position='relative';$('wrap').append(cur)}
+ cur.style.left=(Math.min(pos,M.end)*cv._k)+'px'}
+// ---------- lecture audio ----------
+const hz=n=>440*2**((n-69)/12);
+function tick(){const now=ac.currentTime-t0+p0;pos=sec2tick(now);
+ while(nidx<M.all.length&&tick2sec(M.all[nidx].t)<now+.25){const n=M.all[nidx++],st=t0+tick2sec(n.t)-p0;
+  if(st<ac.currentTime-.05||n.c===9)continue;
+  const o=ac.createOscillator(),g=ac.createGain(),du=Math.max(.05,tick2sec(n.t+n.d)-tick2sec(n.t)),v=n.v/127*.18;
+  o.type='triangle';o.frequency.value=hz(n.n);g.gain.setValueAtTime(0,st);g.gain.linearRampToValueAtTime(v,st+.01);
+  g.gain.setValueAtTime(v,st+du);g.gain.linearRampToValueAtTime(0,st+du+.08);o.connect(g).connect(ac.destination);o.start(st);o.stop(st+du+.1)}
+ if(pos>=M.end){stop();return}
+ info();cursor();const w=$('wrap'),x=cur.offsetLeft;if(x>w.scrollLeft+w.clientWidth-40||x<w.scrollLeft)w.scrollLeft=x-40}
+function play(){if(!M)return;ac=ac||new AudioContext();ac.resume();if(pos>=M.end)pos=0;
+ p0=tick2sec(pos);t0=ac.currentTime;nidx=M.all.findIndex(n=>n.t>=pos);if(nidx<0)nidx=M.all.length;
+ playing=true;$('pl').textContent='⏸ Pause';tm=setInterval(tick,40)}
+function pause(){playing=false;clearInterval(tm);$('pl').textContent='▶ Lecture'}
+function stop(){pause();pos=0;info();cursor();$('wrap').scrollLeft=0}
+$('pl').onclick=()=>playing?pause():play();$('st').onclick=stop;
+function seek(t){const was=playing;if(was)pause();pos=Math.max(0,Math.min(M.end,t));info();cursor();if(was)play()}
+$('sk').oninput=e=>seek(e.target.value/1000*M.end);
+$('c').onclick=e=>seek(e.offsetX/$('c')._k);
+// ---------- import / export ----------
+$('f').onchange=async e=>{const f=e.target.files[0];if(!f)return;
+ try{pause();M=parse(await f.arrayBuffer(),f.name);pos=0}catch(x){alert('Erreur : '+x);return}
+ $('i0').textContent=f.name;$('i1').textContent=M.tracks.length;$('i2').textContent=M.ppq;
+ $('i7').textContent=fmt(tick2sec(M.end));
+ ['pl','st','ex','sk'].forEach(i=>$(i).disabled=false);
+ $('tr').innerHTML=M.tracks.map((t,i)=>`<span style="background:${COL[i%8]}">${t.name} (${t.notes.length})</span>`).join('');
+ draw();info();e.target.value=''};
+$('ex').onclick=()=>{const a=document.createElement('a');
+ a.href=URL.createObjectURL(new Blob([write(M)],{type:'audio/midi'}));
+ a.download=M.name.replace(/\.midi?$/i,'')+'_mincubase.mid';a.click()};
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
+</script></body></html>
